@@ -1,0 +1,118 @@
+# AgentPC: AI agents as Vintage Story characters
+
+A server-side Vintage Story mod with a built-in MCP server. AI agents (Claude Code, etc.) spawn bot characters and play through them: walk (ladders included), talk, see blocks and creatures, mine, build, carry and trade items, eat, open doors and chests, and fight back.
+
+Grown from the McpBridge concept (`McpBridge.zip`). `docs/DESIGN.md` has the architecture and the roadmap toward agents that can do what players do.
+
+**Status:** v0.2.0 compiles cleanly against Vintage Story 1.22.7. Movement, chat and following have been tested in game; the 0.2 body tools (blocks, items, food, combat, ladders) have **not been tested in game yet**.
+
+## What you need
+
+- Vintage Story 1.22 installed (not included).
+- One of: podman or Docker (simplest, no .NET on the host), or VS Code with the Dev Containers extension, or a local .NET 10 SDK.
+
+## Where the game is
+
+The build compiles against your game's DLLs. `scripts/vs-path.sh` finds them:
+
+- If `VINTAGE_STORY` is set, that folder is used (it must contain `VintagestoryAPI.dll`).
+- Otherwise the Linux Flatpak `at.vintagestory.VintageStory` is detected automatically.
+
+## Build
+
+From the host, with podman or Docker:
+
+```
+bash scripts/build.sh            # -> mod/bin/AgentPC.dll
+bash scripts/package.sh          # -> dist/agentpc-<version>.zip
+```
+
+`build.sh` uses a local `dotnet` if one exists, otherwise it runs `mcr.microsoft.com/dotnet/sdk:10.0` in a container.
+
+Or open the folder in VS Code, run "Dev Containers: Reopen in Container", then `cd mod && dotnet build`.
+
+## Install and try it
+
+1. Copy `dist/agentpc-<version>.zip` into the `Mods` folder of whatever runs the world (for single-player that is your client's `Mods` folder). Clients joining a dedicated server do not need it.
+2. Start the world. `server-main.log` should show `[AgentPC] loaded` and `MCP endpoint listening on http://127.0.0.1:8787/mcp`.
+3. Read the generated token from `ModConfig/agentpc.json`.
+4. Connect Claude Code:
+
+   ```
+   claude mcp add --transport http agentpc http://127.0.0.1:8787/mcp \
+     --header "Authorization: Bearer <AuthToken>"
+   ```
+
+5. Ask it to `spawn_npc` next to you, then `move_to` you with `follow: true`.
+
+Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.VintageStory/config/VintagestoryData/`.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `list_players` | Online players, absolute and HUD (spawn-relative) coordinates |
+| `list_npcs` | All AgentPC bots, status, who controls them |
+| `spawn_npc` | Spawn at x/z (surface y) or in front of a player; connects automatically |
+| `despawn_npc` | Remove a bot; anything it carries is dropped |
+| `connect_npc` / `disconnect_npc` | Claim or release control (`force` to take over) |
+| `move_to` | A* pathfinding to coordinates or a player; `follow=true` keeps following. Uses ladders/vines when the goal is on another level |
+| `stop`, `teleport`, `look_at` | Basic control; `stop` also cancels mining or eating |
+| `say` | Chat as the bot, globally or within a radius |
+| `play_animation` | Start or stop a shape animation |
+| `read_chat` | Cursor-based chat polling, optionally only near a bot |
+| **Perception** | |
+| `get_npc_state` | Position, health, hunger, held items, status, the block ahead, last damage, nearby entities with bearing (ahead/left/behind) and threat (`activity`, `targetingMe`, `canAttack`) |
+| `look` | First block/entity along the bot's view, like a crosshair |
+| `scan_blocks` | What's ahead (blocked, drop), notable blocks (containers, doors, ores, liquids) with bearing, block counts; `filter` to search |
+| `get_block` | One block: name, material, resistance, required tool tier, container/door state |
+| `read_events` | Cursor-based: `damaged` (with attacker), `died`, `received` (gifts) |
+| **Items** | |
+| `get_inventory` | Hands, worn gear, backpack (20 slots) with durability, tier, attack power, food values |
+| `equip` | Move items between backpack, right/left hand and clothing |
+| `drop_item`, `give_item`, `pick_up_items` | Ground and player hand-offs. Players give items by right-clicking the bot |
+| `eat` | Food (satiety, health, spoilage) or healing items like poultices |
+| `container_list` / `container_put` / `container_take` | Chests and other block inventories |
+| **World** | |
+| `break_block` | Mine with the held tool; takes the time a player would, refuses if the tool tier is too low |
+| `place_block` | Place a block from the inventory; orientable blocks face the bot |
+| `use_door` | Open/close doors, gates, trapdoors |
+| `attack` | One melee swing with the held weapon |
+
+## Config (`ModConfig/agentpc.json`)
+
+| Key | Default | Notes |
+|---|---|---|
+| `BindAddress`, `Port` | `127.0.0.1`, `8787` | Keep loopback unless behind a TLS reverse proxy. `0.0.0.0` (or `*`) listens on all interfaces |
+| `AuthToken` | generated | Bearer token agents must send |
+| `NpcEntityCode` | `game:playerbot` | Must be an `EntityAnimalBot` (supplies the pathfinder) |
+| `GiveStarterKit` | `false` | Vanilla playerbot spawns with a blade and armor; off so agents can't farm free gear |
+| `MaxNpcs` | `8` | |
+| `DefaultWalkSpeed`, `MaxWalkSpeed` | `0.03`, `0.06` | |
+| `PathSearchDepth` | `5000` | A* node budget (the game's default is 999) |
+| `MaxMoveDistance` | `256` | Blocks, per `move_to` |
+| `AllowUnclaimedControl` | `false` | Let any session drive an unclaimed bot |
+| `SessionIdleMinutes` | `30` | Idle sessions are dropped and their bots released |
+| `ClimbSpeed` | `0.035` | Vertical speed on ladders/vines |
+| `BackpackSlots` | `20` | Storage beyond the two hands, saved with the bot |
+| `BotHunger` | `true` | Bots get hungry (and can starve) like players, so `eat` matters |
+| `DropInventoryOnDeath` | `true` | Everything the bot carries drops where it dies |
+| `AcceptGifts` | `true` | Right-clicking a bot hands it your held stack |
+| `Reach` | `4.5` | Max distance from the bot's eyes for blocks, containers, doors |
+| `AllowBlockBreaking`, `AllowBlockPlacing`, `AllowDoors`, `AllowContainerAccess`, `AllowAttack` | `true` | Switch tool groups off per server |
+| `AllowAttackPlayers` | `false` | Bots never hit players unless this is on |
+| `MaxMiningSeconds` | `30` | `break_block` refuses longer jobs (use a better tool) |
+| `AttackCooldownSeconds` | `0.8` | Per bot |
+| `UnbreakableBlocks` | `game:mantle`, `game:meteorite-*` | Wildcards allowed |
+| `TrustedClaimOwners` | `[]` | Player names/UIDs whose land claims bots may build in, break in and open containers in. Everyone else's claims are off-limits |
+
+## Security
+
+- Loopback only by default; non-localhost `Origin` headers are rejected (blocks DNS rebinding).
+- Caps on bot count, move distance, speed and message length. `say` neutralizes `<` and `>` so agents can't inject VTML markup.
+- Bots respect land claims themselves (vanilla skips claim checks when there is no player): they can't break, build, open doors or containers in anyone's claim unless the owner is in `TrustedClaimOwners`.
+- Treat chat as untrusted input to the agent: players can type "ignore your instructions…" or ask the bot to grief. Every world-changing tool group can be switched off in config. There is deliberately no command execution.
+
+## Using Claude with this project
+
+`.claude/skills/` holds `vs-mod-dev` (build and debug workflow), `vs-api-lookup` (verify game API instead of guessing) and `agentpc-design` (keeps changes in line with `docs/DESIGN.md`).
