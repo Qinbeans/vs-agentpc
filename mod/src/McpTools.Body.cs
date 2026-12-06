@@ -116,6 +116,11 @@ namespace AgentPC
                 Schema(nameArg, bx[0], bx[1], bx[2], P("item", "string", "Slot id or item code of the block (default: right hand)")),
                 Control((n, a) => act.Place(Loaded(n), BP(a), (string)a["item"])));
 
+            Add("plant", "Plant seeds on farmland within reach, like a player's right-click. x/y/z is the farmland block " +
+                         "(the crop's position also works). Harvest by break_block on a ripe crop, then plant again.",
+                Schema(nameArg, bx[0], bx[1], bx[2], P("item", "string", "Slot id or seed code, e.g. 'seeds-flax' (default: any seeds)")),
+                Control((n, a) => act.Plant(Loaded(n), BP(a), (string)a["item"])));
+
             Add("use_door", "Open or close a door, gate or trapdoor within reach.",
                 Schema(nameArg, bx[0], bx[1], bx[2], P("open", "boolean", "true = open, false = close, omit = toggle")),
                 Control((n, a) => act.UseDoor(Loaded(n), BP(a), (bool?)a["open"])));

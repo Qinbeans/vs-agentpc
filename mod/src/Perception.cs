@@ -21,9 +21,12 @@ namespace AgentPC
 
         /// Unit vector the bot is looking along. Same convention as NpcManager.FaceTowards:
         /// yaw = atan2(dx, dz); positive pitch looks down.
+        public const string LookPitchKey = "agentpcLookPitch";
+
+        /// Positive pitch looks down. Bots keep Pos.Pitch at 0 (see NpcManager.FaceTowards).
         public static Vec3d ViewDir(Entity e)
         {
-            double yaw = e.Pos.Yaw, pitch = e.Pos.Pitch;
+            double yaw = e.Pos.Yaw, pitch = e.Attributes.GetFloat(LookPitchKey, e.Pos.HeadPitch);
             return new Vec3d(Math.Sin(yaw) * Math.Cos(pitch), -Math.Sin(pitch), Math.Cos(yaw) * Math.Cos(pitch));
         }
 
@@ -177,7 +180,7 @@ namespace AgentPC
             return new
             {
                 yawDeg = Math.Round(self.Pos.Yaw * GameMath.RAD2DEG),
-                pitchDeg = Math.Round(self.Pos.Pitch * GameMath.RAD2DEG),
+                pitchDeg = Math.Round(self.Attributes.GetFloat(LookPitchKey, self.Pos.HeadPitch) * GameMath.RAD2DEG),
                 range,
                 entity = es != null && ed <= bd ? Describe(es.Entity, self) : null,
                 block = bs == null ? null : BlockInfo(world, bs.Position, self),

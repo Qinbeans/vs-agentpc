@@ -64,7 +64,7 @@ namespace AgentPC
 
     public class AgentPCModSystem : ModSystem
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.2.1";
         public const string ConfigFile = "agentpc.json";
 
         public ICoreServerAPI Api { get; private set; }
@@ -101,6 +101,7 @@ namespace AgentPC
 
             api.Event.ServerRunPhase(EnumServerRunPhase.RunGame, () =>
             {
+                Npcs.Logouts = new LogoutStore(api);
                 Npcs.Rediscover();
                 server = new McpHttpServer(this, new McpTools(this));
                 try { server.Start(); }

@@ -56,6 +56,7 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `spawn_npc` | Spawn at x/z (surface y) or in front of a player; connects automatically |
 | `despawn_npc` | Remove a bot; anything it carries is dropped |
 | `connect_npc` / `disconnect_npc` | Claim or release control (`force` to take over) |
+| `logout_npc` / `login_npc` | Leave the world like a player logging off (keeps health, hunger, gear, items, position; can't be hurt or starve meanwhile) and come back as it was |
 | `move_to` | A* pathfinding to coordinates or a player; `follow=true` keeps following. Uses ladders/vines when the goal is on another level |
 | `stop`, `teleport`, `look_at` | Basic control; `stop` also cancels mining or eating |
 | `say` | Chat as the bot, globally or within a radius |
@@ -76,6 +77,7 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | **World** | |
 | `break_block` | Mine with the held tool; takes the time a player would, refuses if the tool tier is too low |
 | `place_block` | Place a block from the inventory; orientable blocks face the bot |
+| `plant` | Plant seeds on farmland (vanilla or modded soils), like a right-click |
 | `use_door` | Open/close doors, gates, trapdoors |
 | `attack` | One melee swing with the held weapon |
 

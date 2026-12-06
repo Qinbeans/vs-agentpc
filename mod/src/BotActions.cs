@@ -59,6 +59,17 @@ namespace AgentPC
             }
         }
 
+        /// Opens a closed door/trapdoor in the bot's way if the server allows it. Returns true if it opened one.
+        public bool TryOpenForPassage(BlockPos pos)
+        {
+            if (!Cfg.AllowDoors) return false;
+            var d = Doors.Find(World, pos);
+            if (d == null || d.Opened) return false;
+            try { RequireClaimAccess(d.Pos, useOnly: true); } catch (ToolException) { return false; }
+            d.Set(true);
+            return true;
+        }
+
         // ================= inventory =================
 
         public static AgentBehavior Body(Entity bot) =>
@@ -276,6 +287,38 @@ namespace AgentPC
             };
         }
 
+        /// Plants a seed on farmland (vanilla or modded) the way a player's right-click does:
+        /// runs the seed's own held-interact code with the bot as the user.
+        public object Plant(EntityAgent bot, BlockPos farmland, string slotOrItem)
+        {
+            Require(Cfg.AllowBlockPlacing, "Planting");
+            var (slotId, slot) = FindSlot(bot, string.IsNullOrWhiteSpace(slotOrItem) ? "seeds" : slotOrItem);
+            var seed = slot.Itemstack.Collectible;
+            if (seed is not ItemPlantableSeed && !(seed.Code?.Path.Contains("seed") ?? false))
+                throw new ToolException($"{slot.Itemstack.GetName()} isn't a seed");
+            var ba = World.BlockAccessor;
+            // Agents often give the crop's position instead of the soil under it.
+            if (ba.GetBlock(farmland).BlockMaterial != EnumBlockMaterial.Soil && ba.GetBlock(farmland.DownCopy()).BlockMaterial == EnumBlockMaterial.Soil)
+                farmland = farmland.DownCopy();
+            RequireReach(bot, farmland);
+            RequireClaimAccess(farmland);
+            // Vanilla farmland and modded soils that subclass it; other modded soils are tried as-is.
+            var above = ba.GetBlock(farmland.UpCopy());
+            if ((ba.GetBlockEntity(farmland) is BlockEntityFarmland field && !field.CanPlant()) || above.BlockMaterial != EnumBlockMaterial.Air)
+                throw new ToolException($"Something is already growing there ({above.Code?.ToShortString()})");
+
+            var before = ba.GetBlock(farmland.UpCopy()).Id;
+            var sel = new BlockSelection { Position = farmland.Copy(), Face = BlockFacing.UP, HitPosition = new Vec3d(0.5, 1, 0.5) };
+            var handling = EnumHandHandling.NotHandled;
+            NpcManager.FaceTowards(bot, farmland.ToVec3d().Add(0.5, 1, 0.5));
+            seed.OnHeldInteractStart(slot, bot, sel, null, true, ref handling);
+            var now = ba.GetBlock(farmland.UpCopy());
+            if (now.Id == before)
+                throw new ToolException($"{slot.Itemstack?.GetName() ?? "That seed"} didn't take (wrong season/soil, or not plantable here)");
+            slot.MarkDirty();
+            return new { planted = now.Code?.ToShortString(), farmland = Perception.P(farmland), seedsLeft = slot.Empty ? 0 : slot.StackSize };
+        }
+
         public object Place(EntityAgent bot, BlockPos pos, string slotOrItem)
         {
             Require(Cfg.AllowBlockPlacing, "Placing blocks");
@@ -363,8 +406,12 @@ namespace AgentPC
         void RequireLineOfSight(Entity bot, BlockPos pos)
         {
             var (bs, _) = Perception.RayCast(World, bot, pos.ToVec3d().Add(0.5, 0.5, 0.5));
-            if (bs != null && !bs.Position.Equals(pos))
-                throw new ToolException($"Can't see it: {World.BlockAccessor.GetBlock(bs.Position).Code?.ToShortString()} at " +
+            if (bs == null || bs.Position.Equals(pos)) return;
+            // Grass, flowers and other non-collidable plants don't hide what's behind them.
+            var ba = World.BlockAccessor;
+            var boxes = ba.GetBlock(bs.Position).GetCollisionBoxes(ba, bs.Position);
+            if (boxes == null || boxes.Length == 0) return;
+            throw new ToolException($"Can't see it: {World.BlockAccessor.GetBlock(bs.Position).Code?.ToShortString()} at " +
                                         $"{bs.Position.X},{bs.Position.Y},{bs.Position.Z} is in the way");
         }
 
@@ -379,11 +426,11 @@ namespace AgentPC
         public object UseDoor(EntityAgent bot, BlockPos pos, bool? open)
         {
             Require(Cfg.AllowDoors, "Using doors");
-            var door = Doors.Find(World, pos) ?? throw new ToolException("No door there (doors, gates and trapdoors with a door behavior only)");
+            var door = Doors.Find(World, pos) ?? throw new ToolException("No door, gate or trapdoor there");
             RequireReach(bot, door.Pos);
             RequireClaimAccess(door.Pos, useOnly: true);
             bool target = open ?? !door.Opened;
-            if (door.Opened != target) door.ToggleDoorState(null, target);
+            door.Set(target);
             NpcManager.FaceTowards(bot, door.Pos.ToVec3d().Add(0.5, 0.5, 0.5));
             return new { door = World.BlockAccessor.GetBlock(door.Pos).Code?.ToShortString(), opened = door.Opened };
         }
@@ -454,10 +501,72 @@ namespace AgentPC
             var s = slot.Itemstack;
             var food = s.Collectible.GetNutritionProperties(World, s, bot);
             bool heals = s.Collectible.Attributes?["health"].Exists == true;
-            if (food == null && !heals)
-                throw new ToolException($"{s.GetName()} isn't edible{(s.Block != null ? " (meals in bowls/pots aren't supported yet)" : "")}");
+            bool meal = s.Collectible is BlockMeal m && m.GetContentNutritionProperties(World, slot, bot) != null;
+            if (meal && bot.GetBehavior<EntityBehaviorHunger>() == null)
+                throw new ToolException("Meals need BotHunger on in ModConfig/agentpc.json");
+            if (food == null && !heals && !meal)
+                throw new ToolException($"{s.GetName()} isn't edible");
             bot.AnimManager?.StartAnimation("eat");
             return (id, s.Clone());
+        }
+
+        /// BlockMeal.tryFinishEatMeal/Consume for a bot: they need an IPlayer, so this mirrors them
+        /// with the bot's own hunger behavior and backpack.
+        object EatMeal(EntityAgent bot, ItemSlot slot, BlockMeal meal)
+        {
+            var stack = slot.Itemstack;
+            var contents = meal.GetNonEmptyContents(World, stack);
+            float servings = contents.Length == 0 ? 0 : meal.GetQuantityServings(World, stack);
+            var hunger = bot.GetBehavior<EntityBehaviorHunger>();
+            var mul = meal.GetNutritionHealthMul(null, slot, bot);
+            var props = BlockMeal.GetContentNutritionProperties(World, slot, contents, bot,
+                string.IsNullOrEmpty(meal.GetRecipeCode(World, stack)), mul[0], mul[1]);
+            if (props == null || servings <= 0) throw new ToolException($"{stack.GetName()} is empty");
+
+            float total = props.Where(p => p != null).Sum(p => p.Satiety);
+            float portion = Math.Min(servings, GameMath.Clamp((hunger.MaxSaturation - hunger.Saturation) / Math.Max(1f, total), 0f, 1f));
+            if (portion <= 0) throw new ToolException("Bot is full; eat later");
+
+            float sat = 0, heal = 0, intox = 0;
+            foreach (var p in props.Where(p => p != null))
+            {
+                float s = portion * p.Satiety;
+                bot.ReceiveSaturation(s, p.FoodCategory, Math.Min(1.3f, portion * 3f) * 10f + s / 70f * 60f);
+                sat += s; heal += portion * p.Health; intox += portion * p.Intoxication;
+                var eaten = p.EatenStack?.ResolvedItemstack?.Clone();
+                if (eaten != null && !bot.TryGiveItemStack(eaten)) World.SpawnItemEntity(eaten, bot.Pos.XYZ);
+            }
+            bot.WatchedAttributes.SetFloat("intoxication", Math.Min(1.1f, bot.WatchedAttributes.GetFloat("intoxication") + intox));
+            if (heal != 0)
+                bot.ReceiveDamage(new DamageSource { Source = EnumDamageSource.Internal,
+                    Type = heal > 0 ? EnumDamageType.Heal : EnumDamageType.Poison }, Math.Abs(heal));
+
+            float left = Math.Max(0, servings - portion);
+            string container = null;
+            if (left > 0)
+            {
+                var one = slot.StackSize == 1 ? stack : slot.TakeOut(1);
+                meal.SetQuantityServings(World, one, left);
+                if (one != stack && !bot.TryGiveItemStack(one)) World.SpawnItemEntity(one, bot.Pos.XYZ);
+            }
+            else if (meal.Attributes?["eatenBlock"].Exists == true)
+            {
+                var bowl = new ItemStack(World.GetBlock(new AssetLocation(meal.Attributes["eatenBlock"].AsString())));
+                container = bowl.GetName();
+                if (slot.StackSize == 1) slot.Itemstack = bowl;
+                else { slot.TakeOut(1); if (!bot.TryGiveItemStack(bowl)) World.SpawnItemEntity(bowl, bot.Pos.XYZ); }
+            }
+            else slot.TakeOut(1);
+            slot.MarkDirty();
+
+            var h = bot.GetBehavior<EntityBehaviorHunger>();
+            return new
+            {
+                ate = $"{Math.Round(portion, 2)} serving(s) of {stack.GetName()}",
+                satiety = Math.Round(sat, 1), health = Math.Round(heal, 1), servingsLeft = Math.Round(left, 2),
+                emptyContainer = container,
+                saturation = h == null ? null : $"{Math.Round(h.Saturation)}/{Math.Round(h.MaxSaturation)}"
+            };
         }
 
         /// Applies food like CollectibleObject.tryEatStop does for players, minus the player-only parts.
@@ -472,6 +581,9 @@ namespace AgentPC
             var c = stack.Collectible;
             var food = c.GetNutritionProperties(World, stack, bot);
             float healed = 0, satiety = 0;
+
+            if (c is BlockMeal meal)
+                return EatMeal(bot, slot, meal);
 
             if (food != null)
             {
@@ -590,14 +702,35 @@ namespace AgentPC
         }
     }
 
+    /// Doors/gates (BEBehaviorDoor) and trapdoors (BEBehaviorTrapDoor) behind one interface.
+    public class DoorHandle
+    {
+        readonly BEBehaviorDoor door;
+        readonly BEBehaviorTrapDoor trap;
+        public DoorHandle(BEBehaviorDoor d) { door = d; }
+        public DoorHandle(BEBehaviorTrapDoor t) { trap = t; }
+        public BlockPos Pos => door?.Pos ?? trap.Pos;
+        public bool Opened => door?.Opened ?? trap.Opened;
+        public bool IsTrapdoor => trap != null;
+        public void Set(bool open)
+        {
+            if (Opened == open) return;
+            if (door != null) door.ToggleDoorState(null, open);
+            else trap.ToggleDoorState(null, open);
+        }
+    }
+
     public static class Doors
     {
-        /// Door blocks span two blocks; the behavior lives on one of them.
-        public static BEBehaviorDoor Find(IWorldAccessor world, BlockPos pos)
+        /// Door blocks span two blocks; the behavior lives on one of them. Trapdoors are single blocks.
+        public static DoorHandle Find(IWorldAccessor world, BlockPos pos)
         {
             var ba = world.BlockAccessor;
-            return ba.GetBlockEntity(pos)?.GetBehavior<BEBehaviorDoor>()
-                ?? ba.GetBlockEntity(pos.DownCopy())?.GetBehavior<BEBehaviorDoor>();
+            var be = ba.GetBlockEntity(pos);
+            if (be?.GetBehavior<BEBehaviorTrapDoor>() is { } t) return new DoorHandle(t);
+            if (be?.GetBehavior<BEBehaviorDoor>() is { } d) return new DoorHandle(d);
+            if (ba.GetBlockEntity(pos.DownCopy())?.GetBehavior<BEBehaviorDoor>() is { } d2) return new DoorHandle(d2);
+            return null;
         }
     }
 }

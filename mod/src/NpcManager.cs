@@ -42,10 +42,11 @@ namespace AgentPC
         const double FollowRepathDistance = 2.0;
 
         readonly AgentPCModSystem mod;
+        readonly BotActions actions;
         ICoreServerAPI Api => mod.Api;
         readonly Dictionary<string, ControlledNpc> byName = new(StringComparer.OrdinalIgnoreCase);
 
-        public NpcManager(AgentPCModSystem mod) { this.mod = mod; }
+        public NpcManager(AgentPCModSystem mod) { this.mod = mod; actions = new BotActions(mod); }
 
         public IEnumerable<ControlledNpc> All => byName.Values;
 
@@ -126,6 +127,8 @@ namespace AgentPC
 
         public ControlledNpc Spawn(string name, Vec3d pos, string session)
         {
+            if (Logouts?.Has(name) == true)
+                throw new ToolException($"'{name}' is logged out; use login_npc to bring it back with its things");
             if (byName.TryGetValue(name, out var old))
             {
                 var oldEntity = EntityOf(old);
@@ -162,6 +165,31 @@ namespace AgentPC
             if (inv == null) return;
             inv.DiscardAll();
             e.WatchedAttributes.MarkAllDirty();
+        }
+
+        public LogoutStore Logouts { get; set; }
+
+        public void Logout(ControlledNpc npc)
+        {
+            var e = EntityOf(npc) ?? throw new ToolException($"'{npc.Name}' is not loaded");
+            if (!e.Alive) throw new ToolException($"'{npc.Name}' is dead");
+            Stop(npc, "logged out");
+            Logouts.Store(npc.Name, e);
+            e.Die(EnumDespawnReason.Removed);   // no item drop: everything went into the store
+            byName.Remove(npc.Name);
+        }
+
+        public ControlledNpc Login(string name, Vec3d at, string session)
+        {
+            if (byName.ContainsKey(name)) throw new ToolException($"'{name}' is already in the world");
+            if (byName.Count >= mod.Config.MaxNpcs) throw new ToolException($"NPC limit ({mod.Config.MaxNpcs}) reached");
+            var e = Logouts.Restore(name, at);
+            e.GetBehavior<EntityBehaviorNameTag>()?.SetName(name);
+            if (e is EntityAnimalBot bot) bot.Name = name;
+            AttachBody(e);
+            var npc = new ControlledNpc { Name = name, EntityId = e.EntityId, OwnerSession = session };
+            byName[name] = npc;
+            return npc;
         }
 
         public void Despawn(ControlledNpc npc)
@@ -275,6 +303,10 @@ namespace AgentPC
             int span = plan.TopY - plan.BottomY + 2;
             npc.Climb = new ClimbState { Plan = plan, DeadlineMs = Api.World.ElapsedMilliseconds + span * 2500 + 6000 };
             npc.Status = $"climbing {(plan.Up ? "up" : "down")}";
+            // A hatch on top of the shaft blocks both directions; open it like a player would.
+            var hatch = new BlockPos(plan.X, plan.TopY + 1, plan.Z, e.Pos.Dimension);
+            if (actions.TryOpenForPassage(hatch))
+                mod.Events.Add(npc.Name, "opened", new { what = "trapdoor", pos = new { x = hatch.X, y = hatch.Y, z = hatch.Z } });
         }
 
         /// Fast tick (50 ms) for bots on a ladder; everything else uses the traverser.
@@ -327,8 +359,13 @@ namespace AgentPC
             float pitch = (float)Math.Atan2(-dy, Math.Sqrt(dx * dx + dz * dz));
             e.Pos.Yaw = yaw;
             e.Pos.HeadYaw = yaw;
-            e.Pos.Pitch = pitch;
-            e.Pos.HeadPitch = pitch;
+            // For non-player entities the renderer tilts the whole model by Pos.Pitch, so a bot
+            // told to look down would lean back and stare at the sky. Keep the body level, bend
+            // only the head (players' heads are limited to about 40 degrees), and remember the
+            // real aim for look/scan ray casts.
+            e.Pos.Pitch = 0;
+            e.Pos.HeadPitch = Math.Clamp(pitch, -0.7f, 0.7f);
+            e.Attributes.SetFloat(Perception.LookPitchKey, pitch);
         }
 
         /// Pathfinding itself is ticked by the entity. This tick only tracks state the

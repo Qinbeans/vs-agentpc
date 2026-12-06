@@ -50,7 +50,29 @@ namespace AgentPC
                         name = n.Name, loaded = e != null, pos = e == null ? null : Pos(e.Pos.XYZ),
                         status = n.Status, controlledByYou = n.OwnerSession == s, claimed = n.OwnerSession != null
                     };
-                }).ToList()));
+                }).Concat(Npcs.Logouts.Names.Select(n => new
+                {
+                    name = n, loaded = false, pos = (object)null, status = "logged out", controlledByYou = false, claimed = false
+                })).ToList()));
+
+            Add("logout_npc", "Log a bot out like a player leaving: it disappears from the world with everything it has " +
+                              "(health, hunger, clothes, items, position) and can't be hurt or starve until login_npc.",
+                Schema(nameArg), Control((n, a) => { Npcs.Logout(n); return new { loggedOut = n.Name }; }));
+
+            Add("login_npc", "Bring a logged-out bot back where it left, as it was, and connect to it.",
+                Schema(nameArg, P("near_player", "string", "Log in next to this player instead of where it left")),
+                (s, a) => mod.OnMain<object>(() =>
+                {
+                    Vec3d at = null;
+                    if (a["near_player"] != null)
+                    {
+                        var pe = PlayerEntity(Str(a, "near_player"));
+                        at = pe.Pos.XYZ.Add(pe.Pos.GetViewVector().ToVec3d().Mul(2));
+                    }
+                    var npc = Npcs.Login(Str(a, "name"), at, s);
+                    var e = Npcs.EntityOf(npc);
+                    return new { loggedIn = npc.Name, pos = Pos(e.Pos.XYZ) };
+                }));
 
             Add("spawn_npc", "Spawn a new NPC and connect to it. Give near_player, or x/z (y optional: surface).",
                 Schema(nameArg, P("near_player", "string", "Spawn 2 blocks in front of this player"), xyz[0], xyz[1], xyz[2]),
