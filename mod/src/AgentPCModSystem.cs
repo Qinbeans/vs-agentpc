@@ -64,7 +64,7 @@ namespace AgentPC
 
     public class AgentPCModSystem : ModSystem
     {
-        public const string Version = "0.2.1";
+        public const string Version = "0.2.2";
         public const string ConfigFile = "agentpc.json";
 
         public ICoreServerAPI Api { get; private set; }

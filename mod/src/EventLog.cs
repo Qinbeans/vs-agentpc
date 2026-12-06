@@ -15,6 +15,10 @@ namespace AgentPC
         readonly int capacity;
         long seq;
 
+        /// Fires after every Add (watch_events waits on it).
+        public Signal Changed { get; } = new();
+        public long Latest { get { lock (sync) return seq; } }
+
         public EventLog(int capacity) { this.capacity = Math.Max(50, capacity); }
 
         public void Add(string npc, string type, object data)
@@ -24,6 +28,7 @@ namespace AgentPC
                 entries.AddLast(new BotEvent(++seq, DateTime.UtcNow, npc, type, data));
                 while (entries.Count > capacity) entries.RemoveFirst();
             }
+            Changed.Fire();
         }
 
         public (List<BotEvent> items, long cursor) Read(long afterSeq, int limit, string npc = null)

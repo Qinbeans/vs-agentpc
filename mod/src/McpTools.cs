@@ -19,9 +19,11 @@ namespace AgentPC
         static readonly Regex ValidName = new(@"^[A-Za-z0-9_\- ]{1,24}$");
 
         delegate Task<object> Handler(string session, JObject args);
+        delegate Task<object> LongHandler(string session, JObject args, ToolRun run);
 
         readonly AgentPCModSystem mod;
         readonly Dictionary<string, Handler> handlers = new();
+        readonly Dictionary<string, LongHandler> longHandlers = new();
         public JArray Definitions { get; } = new();
 
         ICoreServerAPI Api => mod.Api;
@@ -94,6 +96,8 @@ namespace AgentPC
                                  : Api.World.BlockAccessor.GetRainMapHeightAt((int)x, (int)z) + 1;
                         pos = new Vec3d(x, y, z);
                     }
+                    pos = SafeSpot(pos) ?? throw new ToolException(
+                        "No safe spot to stand near there (solid ground, room for feet and head, not in water); try elsewhere");
                     var npc = Npcs.Spawn(name, pos, s);
                     return new { spawned = npc.Name, entityId = npc.EntityId, pos = Pos(pos) };
                 }));
@@ -208,6 +212,7 @@ namespace AgentPC
                         health = health == null ? null : $"{health.GetFloat("currenthealth"):0.#}/{health.GetFloat("maxhealth"):0.#}",
                         saturation = hunger == null ? null : $"{hunger.Saturation:0}/{hunger.MaxSaturation:0}",
                         alive = e.Alive, onGround = e.OnGround, inWater = e.Swimming, climbing = e.Controls.IsClimbing,
+                        ridingIn = e.MountedOn?.Entity == null ? null : Perception.NameOf(e.MountedOn.Entity),
                         status = n.Status, busy = n.Busy, target = n.MoveTarget == null ? null : Pos(n.MoveTarget),
                         holding = new { right = ItemInfo.Short(e.RightHandItemSlot?.Itemstack), left = ItemInfo.Short(e.LeftHandItemSlot?.Itemstack) },
                         standingOn = below?.Code?.ToShortString(),
@@ -245,17 +250,23 @@ namespace AgentPC
                     };
                 });
             RegisterBodyTools(nameArg, xyz);
+            RegisterWatchTools();
         }
 
         // ---------- dispatch ----------
 
-        public async Task<JObject> Call(string session, string name, JObject args)
+        /// Tools that may run as an MCP task (execution.taskSupport = optional).
+        public bool SupportsTask(string name) => name != null && longHandlers.ContainsKey(name);
+
+        public async Task<JObject> Call(string session, string name, JObject args, ToolRun run = null)
         {
             if (name == null || !handlers.TryGetValue(name, out var h))
                 return ToolResult("Unknown tool: " + name, true);
             try
             {
-                object result = await h(session, args);
+                object result = run != null && longHandlers.TryGetValue(name, out var lh)
+                    ? await lh(session, args, run)
+                    : await h(session, args);
                 return ToolResult(JsonConvert.SerializeObject(result, Formatting.None), false);
             }
             catch (ToolException e) { return ToolResult(e.Message, true); }
@@ -276,6 +287,18 @@ namespace AgentPC
         {
             handlers[name] = h;
             Definitions.Add(new JObject { ["name"] = name, ["description"] = description, ["inputSchema"] = schema });
+        }
+
+        /// A tool that waits: callable inline (bounded wait) or as an MCP task (long wait, cancellable).
+        void AddLong(string name, string description, JObject schema, LongHandler h)
+        {
+            longHandlers[name] = h;
+            handlers[name] = (s, a) => h(s, a, ToolRun.Inline);
+            Definitions.Add(new JObject
+            {
+                ["name"] = name, ["description"] = description, ["inputSchema"] = schema,
+                ["execution"] = new JObject { ["taskSupport"] = "optional" }
+            });
         }
 
         /// Wraps a handler that requires the caller to be connected to the named NPC.
@@ -321,5 +344,39 @@ namespace AgentPC
             ["properties"] = new JObject(props.Select(p => new JProperty(p.name, p.schema))),
             ["required"] = new JArray(props.Where(p => p.required).Select(p => p.name))
         };
+
+        /// Nearest spot to `want` where a bot can stand: feet and head free of colliding blocks and
+        /// liquid, something solid underfoot. Spawning blind put bots inside walls (suffocation)
+        /// or over open sea.
+        Vec3d SafeSpot(Vec3d want)
+        {
+            var ba = Api.World.BlockAccessor;
+            int dim = 0;
+            bool Free(BlockPos p)
+            {
+                var b = ba.GetBlock(p);
+                if (b.IsLiquid() || ba.GetBlock(p, BlockLayersAccess.Fluid).IsLiquid()) return false;
+                var boxes = b.GetCollisionBoxes(ba, p);
+                return boxes == null || boxes.Length == 0;
+            }
+            bool Solid(BlockPos p)
+            {
+                var boxes = ba.GetBlock(p).GetCollisionBoxes(ba, p);
+                return boxes != null && boxes.Length > 0;
+            }
+            int bx = (int)Math.Floor(want.X), by = (int)Math.Floor(want.Y), bz = (int)Math.Floor(want.Z);
+            Vec3d best = null; double bestD = double.MaxValue;
+            for (int dx = -4; dx <= 4; dx++)
+            for (int dz = -4; dz <= 4; dz++)
+            for (int dy = 3; dy >= -4; dy--)
+            {
+                var feet = new BlockPos(bx + dx, by + dy, bz + dz, dim);
+                if (!Free(feet) || !Free(feet.UpCopy()) || !Solid(feet.DownCopy())) continue;
+                var c = new Vec3d(feet.X + 0.5, feet.Y, feet.Z + 0.5);
+                double d = c.SquareDistanceTo(want);
+                if (d < bestD) { bestD = d; best = c; }
+            }
+            return best;
+        }
     }
 }

@@ -36,7 +36,12 @@ flowchart TD
     Players -- "right-click with item" --> Body
 ```
 
-- **Transport:** MCP Streamable HTTP, plain JSON responses only. No SSE, so agents poll `read_chat` and `get_npc_state`.
+- **Transport:** MCP Streamable HTTP, plain JSON responses only. No SSE, so agents poll `read_chat` and `get_npc_state`, or wait with `watch_events`.
+- **Tasks:** `tools/call` on a tool registered with `AddLong` (today `watch_events`, `execution.taskSupport: optional`) can run as an MCP task, in either dialect:
+  - 2025-11-25 core: the client sends `params.task`; the server returns `{task}`, and the client uses `tasks/get`, `tasks/result` (blocks until done), `tasks/list` and `tasks/cancel`. A tool result with `isError` makes the task `failed`.
+  - `io.modelcontextprotocol/tasks` extension: the client declares it in `params._meta["io.modelcontextprotocol/clientCapabilities"]`; the server returns a flat `CreateTaskResult` (`resultType: "task"`), and `tasks/get` inlines the result once `completed`.
+  - Task ids are 128 random bits, visible only to the session that made them, and live 1 hour. Each session can have at most 8 running. They are dropped with the session.
+  - There is no push: `notifications/tasks*` would need an SSE stream, so clients poll (`pollInterval` 5 s) or block on `tasks/result`.
 - **Threading:** every game-state access goes through `OnMain`. HTTP threads never touch entities.
 - **Ownership:** an MCP session connects to a bot (`spawn_npc` connects automatically); control tools reject other sessions. `DELETE /mcp` or `SessionIdleMinutes` of inactivity releases it. Ownership is not persisted.
 - **Bot entity:** vanilla `game:playerbot` (class `EntityPlayerBot : EntityAnimalBot : EntityAgent`). It brings hands (gear slots 15/16), clothing (slots 0–14), item pickup (`collectitems`), A* pathfinding and chunk saving. Because nothing custom is needed, the mod is server-only (`side: Server`, `requiredOnClient: false`).

@@ -319,6 +319,31 @@ namespace AgentPC
             return new { planted = now.Code?.ToShortString(), farmland = Perception.P(farmland), seedsLeft = slot.Empty ? 0 : slot.StackSize };
         }
 
+        /// Sits the bot in a free seat of a boat, cart or other mountable entity within reach.
+        /// Passenger seats are preferred so a bot never takes the helm from a player.
+        public object Board(EntityAgent bot, Entity vehicle, bool allowHelm)
+        {
+            var seats = vehicle.GetInterface<IMountable>()?.Seats
+                        ?? throw new ToolException($"{Perception.NameOf(vehicle)} has no seats");
+            if (vehicle.Pos.DistanceTo(bot.Pos) > Cfg.Reach + 2)
+                throw new ToolException($"Too far from {Perception.NameOf(vehicle)} ({vehicle.Pos.DistanceTo(bot.Pos):0.0} blocks); move_to it first");
+            var free = seats.Where(st => st != null && st.Passenger == null && st.CanMount(bot))
+                            .OrderBy(st => st.CanControl ? 1 : 0).ToList();
+            var seat = free.FirstOrDefault(st => allowHelm || !st.CanControl)
+                       ?? throw new ToolException(free.Count > 0 ? "Only the helm is free; pass helm=true to take it"
+                                                                  : $"No free seat on {Perception.NameOf(vehicle)}");
+            if (!bot.TryMount(seat)) throw new ToolException("The game refused the seat");
+            return new { boarded = Perception.NameOf(vehicle), seat = seat.SeatId, helm = seat.CanControl };
+        }
+
+        public object LeaveSeat(EntityAgent bot)
+        {
+            if (bot.MountedOn == null) throw new ToolException("Not sitting in anything");
+            string what = bot.MountedOn.Entity == null ? "seat" : Perception.NameOf(bot.MountedOn.Entity);
+            if (!bot.TryUnmount()) throw new ToolException("Can't get up here (the game refused)");
+            return new { left = what, pos = Perception.P(bot.Pos.XYZ) };
+        }
+
         public object Place(EntityAgent bot, BlockPos pos, string slotOrItem)
         {
             Require(Cfg.AllowBlockPlacing, "Placing blocks");

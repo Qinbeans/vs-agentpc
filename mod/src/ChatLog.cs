@@ -23,6 +23,10 @@ namespace AgentPC
         readonly int capacity;
         long seq;
 
+        /// Fires after every Add (watch_events waits on it).
+        public Signal Changed { get; } = new();
+        public long Latest { get { lock (sync) return seq; } }
+
         public ChatLog(int capacity) { this.capacity = Math.Max(50, capacity); }
 
         public void OnPlayerChat(IServerPlayer byPlayer, int channelId, ref string message,
@@ -46,6 +50,7 @@ namespace AgentPC
                 entries.AddLast(new ChatEntry(++seq, DateTime.UtcNow, sender, uid, channel, text, fromNpc, x, y, z));
                 while (entries.Count > capacity) entries.RemoveFirst();
             }
+            Changed.Fire();
         }
 
         public (List<ChatEntry> items, long cursor, bool truncated) Read(long afterSeq, int limit,

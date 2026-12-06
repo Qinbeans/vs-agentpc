@@ -121,6 +121,24 @@ namespace AgentPC
                 Schema(nameArg, bx[0], bx[1], bx[2], P("item", "string", "Slot id or seed code, e.g. 'seeds-flax' (default: any seeds)")),
                 Control((n, a) => act.Plant(Loaded(n), BP(a), (string)a["item"])));
 
+            Add("board", "Sit in a boat, cart or other seated vehicle within reach (a passenger seat unless helm=true). " +
+                         "The bot rides along while whoever steers moves it. Use leave_seat to get off.",
+                Schema(nameArg, P("target_id", "integer", "Entity id of the vehicle (from get_npc_state.nearby)"),
+                       P("target", "string", "Or part of its name/code, e.g. 'boat' (nearest is chosen)"),
+                       P("helm", "boolean", "Allow taking the steering seat (default false)")),
+                Control((n, a) =>
+                {
+                    var e = Loaded(n);
+                    if (a["target_id"] == null && a["target"] == null) a["target"] = "boat";
+                    Npcs.Stop(n);
+                    var r = act.Board(e, ResolveTarget(e, a), (bool?)a["helm"] ?? false);
+                    n.Status = "riding";
+                    return r;
+                }));
+
+            Add("leave_seat", "Get out of the boat or vehicle the bot is sitting in.",
+                Schema(nameArg), Control((n, a) => { var r = act.LeaveSeat(Loaded(n)); n.Status = "idle"; return r; }));
+
             Add("use_door", "Open or close a door, gate or trapdoor within reach.",
                 Schema(nameArg, bx[0], bx[1], bx[2], P("open", "boolean", "true = open, false = close, omit = toggle")),
                 Control((n, a) => act.UseDoor(Loaded(n), BP(a), (bool?)a["open"])));

@@ -213,6 +213,7 @@ namespace AgentPC
         public void MoveTo(ControlledNpc npc, Vec3d target, float speed, double arrive, string followUid = null)
         {
             var e = EntityOf(npc) ?? throw new ToolException($"'{npc.Name}' is not loaded");
+            if (e.MountedOn != null) throw new ToolException("The bot is sitting in a vehicle; call leave_seat first");
             npc.MoveTarget = target.Clone();
             npc.FollowPlayerUid = followUid;
             npc.Speed = Math.Clamp(speed, 0.005f, mod.Config.MaxWalkSpeed);
@@ -380,6 +381,7 @@ namespace AgentPC
                 if (e == null) { npc.Status = "unloaded"; continue; }
                 if (!e.Alive) { Stop(npc, "dead"); continue; }
                 if (npc.FollowPlayerUid == null) continue;
+                if (e.MountedOn != null) continue; // riding: the vehicle moves the bot
                 if (npc.Climb != null || (npc.Ladder != null && npc.Status.StartsWith("walking to"))) continue;
 
                 var p = Api.World.PlayerByUid(npc.FollowPlayerUid)?.Entity;
