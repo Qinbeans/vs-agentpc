@@ -28,6 +28,9 @@ namespace AgentPC
         /// If true, any session may drive an NPC nobody has connected to.
         public bool AllowUnclaimedControl = false;
         public double MaxMoveDistance = 256;
+        /// Longest watch_events wait as a plain call (seconds). Keep it a little under the request
+        /// timeout of any proxy or gateway in front of the server (e.g. 90 behind a 100 s gateway).
+        public int WatchMaxSeconds = 90;
         /// MCP sessions idle this long are dropped and their NPCs released.
         public int SessionIdleMinutes = 30;
 
@@ -66,7 +69,7 @@ namespace AgentPC
 
     public class AgentPCModSystem : ModSystem
     {
-        public const string Version = "0.2.4";
+        public const string Version = "0.2.5";
         public const string ConfigFile = "agentpc.json";
 
         public ICoreServerAPI Api { get; private set; }

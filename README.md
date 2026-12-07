@@ -68,7 +68,7 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `scan_blocks` | What's ahead (blocked, drop), notable blocks (containers, doors, ores, liquids) with bearing, block counts; `filter` to search |
 | `get_block` | One block: name, material, resistance, required tool tier, container/door state |
 | `read_events` | Cursor-based: `damaged` (with attacker and health left) and `died` for bots and players, `threatened` (a creature started attacking or chasing someone), `received` (gifts) |
-| `watch_events` | Waits until a matching chat line or event arrives, then returns it with cursors. Filters: `players`, `chat_contains` for chat; `about` (bots or players), `event_types`, `health_below` for events. Up to 50 s as a plain call; up to an hour as an MCP task |
+| `watch_events` | Waits until a matching chat line or event arrives, then returns it with cursors. Filters: `players`, `chat_contains` for chat; `about` (bots or players), `event_types`, `health_below` for events. Up to `WatchMaxSeconds` (default 90 s) as a plain call; up to an hour as an MCP task |
 | **Items** | |
 | `get_inventory` | Hands, worn gear, backpack (20 slots) with durability, tier, attack power, food values |
 | `equip` | Move items between backpack, right/left hand and clothing |
@@ -98,6 +98,7 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `MaxMoveDistance` | `256` | Blocks, per `move_to` |
 | `AllowUnclaimedControl` | `false` | Let any session drive an unclaimed bot |
 | `SessionIdleMinutes` | `30` | Idle sessions are dropped and their bots released |
+| `WatchMaxSeconds` | `90` | Longest `watch_events` wait as a plain call; keep it under any proxy or gateway timeout in front of the server |
 | `ClimbSpeed` | `0.035` | Vertical speed on ladders/vines |
 | `BackpackSlots` | `20` | Storage beyond the two hands, saved with the bot |
 | `BotHunger` | `true` | Bots get hungry (and can starve) like players, so `eat` matters |

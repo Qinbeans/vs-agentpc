@@ -9,7 +9,9 @@ namespace AgentPC
 {
     public partial class McpTools
     {
-        const int InlineMaxWaitSeconds = 50;   // stay under proxy / gateway request timeouts
+        /// Plain-call cap; keep it under every proxy/gateway request timeout in front of the server.
+        int InlineMaxWait => Math.Clamp(mod.Config.WatchMaxSeconds, 1, TaskMaxWaitSeconds);
+
         const int TaskMaxWaitSeconds = 3300;   // under the task TTL (McpHttpServer.TaskTtlMs)
 
         static HashSet<string> NameSet(JObject a, string key)
@@ -35,7 +37,7 @@ namespace AgentPC
                 "Subscribe narrowly with players / chat_contains for chat and about / event_types / health_below for events. " +
                 "Returns as soon as there is at least one match, or when the wait times out. Pass the returned cursors " +
                 "back as chat_after / events_after to keep watching without missing anything. " +
-                $"As a plain call it waits up to {InlineMaxWaitSeconds}s; run as an MCP task it can wait up to an hour " +
+                $"As a plain call it waits up to {InlineMaxWait}s; run as an MCP task it can wait up to an hour " +
                 "and the task completes when something arrives.",
                 Schema(P("players", "string", "Only chat from these players (comma-separated names). Default: anyone"),
                        P("chat", "boolean", "Watch chat (default true)"),
@@ -49,7 +51,7 @@ namespace AgentPC
                        P("chat_after", "integer", "Chat cursor to continue from. Default: now (only new messages)"),
                        P("events_after", "integer", "Event cursor to continue from. Default: now"),
                        P("timeout_seconds", "integer",
-                         $"How long to wait (inline default and max {InlineMaxWaitSeconds}; as a task default 1800, max {TaskMaxWaitSeconds})")),
+                         $"How long to wait (inline default and max {InlineMaxWait}; as a task default 1800, max {TaskMaxWaitSeconds})")),
                 WatchEvents);
         }
 
@@ -66,8 +68,8 @@ namespace AgentPC
             double? healthBelow = (double?)a["health_below"];
             bool includeNpc = (bool?)a["include_npc_messages"] ?? false;
 
-            int max = run.AsTask ? TaskMaxWaitSeconds : InlineMaxWaitSeconds;
-            int timeout = Math.Clamp((int?)a["timeout_seconds"] ?? (run.AsTask ? 1800 : InlineMaxWaitSeconds), 0, max);
+            int max = run.AsTask ? TaskMaxWaitSeconds : InlineMaxWait;
+            int timeout = Math.Clamp((int?)a["timeout_seconds"] ?? (run.AsTask ? 1800 : InlineMaxWait), 0, max);
             var deadline = DateTime.UtcNow.AddSeconds(timeout);
 
             long chatAfter = (long?)a["chat_after"] ?? mod.Chat.Latest;
