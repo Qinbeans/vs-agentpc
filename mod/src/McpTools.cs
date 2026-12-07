@@ -124,10 +124,11 @@ namespace AgentPC
             Add("disconnect_npc", "Release control of an NPC. It stops and stays in the world.",
                 Schema(nameArg), Control((n, a) => { Npcs.Stop(n); n.OwnerSession = null; return new { disconnected = n.Name }; }));
 
-            Add("move_to", "Walk toward a position or player. Returns immediately; poll get_npc_state for status " +
+            Add("move_to", "Walk toward a position, a player, or any entity (target_id). Returns immediately; poll get_npc_state for status " +
                            "(pathing/moving/following/arrived/stuck/no path). Uses the game's A* pathfinder.",
                 Schema(nameArg, xyz[0], xyz[1], xyz[2],
                        P("player", "string", "Walk to (or with follow=true keep following) this player instead"),
+                       P("target_id", "integer", "Or walk to where this entity (bot, creature) is now; no following"),
                        P("follow", "boolean", "Keep following the player"),
                        P("speed", "number", $"Walk speed, default {mod.Config.DefaultWalkSpeed}, max {mod.Config.MaxWalkSpeed}"),
                        P("arrive_distance", "number", "Stop within this many blocks (default 1)")),
@@ -136,7 +137,14 @@ namespace AgentPC
                     var e = Loaded(n);
                     float speed = (float?)a["speed"] ?? mod.Config.DefaultWalkSpeed;
                     double arrive = (double?)a["arrive_distance"] ?? 1.0;
-                    if (a["player"] != null)
+                    if (a["target_id"] != null)
+                    {
+                        var other = Api.World.GetEntityById((long)a["target_id"]) ?? throw new ToolException("No entity with that id is loaded");
+                        if (other.Pos.DistanceTo(e.Pos) > mod.Config.MaxMoveDistance)
+                            throw new ToolException($"Target is more than {mod.Config.MaxMoveDistance} blocks away");
+                        Npcs.MoveTo(n, other.Pos.XYZ, speed, arrive);
+                    }
+                    else if (a["player"] != null)
                     {
                         var pl = PlayerByName(Str(a, "player"));
                         Npcs.MoveTo(n, pl.Entity.Pos.XYZ, speed, Math.Max(arrive, 2),
@@ -251,6 +259,7 @@ namespace AgentPC
                 });
             RegisterBodyTools(nameArg, xyz);
             RegisterWatchTools();
+            RegisterPlanTools(nameArg);   // last: plans check steps against the tools above
         }
 
         // ---------- dispatch ----------

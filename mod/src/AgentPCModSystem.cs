@@ -58,6 +58,12 @@ namespace AgentPC
         public bool AllowAttackPlayers = false;
         /// A single break_block refuses anything that would take longer than this.
         public double MaxMiningSeconds = 30;
+        // ---- Plans (plan_execute runs a bot's step list on the server) ----
+        public bool AllowPlans = true;
+        /// Longest a plan may run, and the most steps it may take.
+        public int PlanMaxSeconds = 1800;
+        public int PlanMaxSteps = 20000;
+
         /// Seconds between attacks per bot.
         public double AttackCooldownSeconds = 0.8;
         /// Block codes (wildcards allowed) bots may never break.
@@ -69,7 +75,7 @@ namespace AgentPC
 
     public class AgentPCModSystem : ModSystem
     {
-        public const string Version = "0.2.5";
+        public const string Version = "0.3.0";
         public const string ConfigFile = "agentpc.json";
 
         public ICoreServerAPI Api { get; private set; }
@@ -79,6 +85,7 @@ namespace AgentPC
         public EventLog Events { get; private set; }
 
         McpHttpServer server;
+        McpTools tools;
 
         public override bool ShouldLoad(EnumAppSide side) => side == EnumAppSide.Server;
 
@@ -109,11 +116,12 @@ namespace AgentPC
             {
                 Npcs.Logouts = new LogoutStore(api);
                 Npcs.Rediscover();
-                server = new McpHttpServer(this, new McpTools(this));
+                tools = new McpTools(this);
+                server = new McpHttpServer(this, tools);
                 try { server.Start(); }
                 catch (Exception e) { api.Logger.Error($"[AgentPC] Could not start MCP endpoint: {e.Message}"); }
             });
-            api.Event.ServerRunPhase(EnumServerRunPhase.Shutdown, () => server?.Stop());
+            api.Event.ServerRunPhase(EnumServerRunPhase.Shutdown, () => { tools?.StopAllPlans("server_stopping"); server?.Stop(); });
 
             api.Logger.Notification($"[AgentPC] loaded v{Version}");
         }

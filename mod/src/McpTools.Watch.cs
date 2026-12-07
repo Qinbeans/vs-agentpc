@@ -28,12 +28,18 @@ namespace AgentPC
             return f != null && f.Type != Newtonsoft.Json.Linq.JTokenType.Null && (double)f < threshold;
         }
 
+        /// Starvation ticks arrive every few seconds and drown out real damage.
+        static bool IsHungerDamage(BotEvent ev) =>
+            ev.Type == "damaged" && ev.Data != null &&
+            (string)JObject.FromObject(ev.Data)["damageType"] == nameof(Vintagestory.API.Common.EnumDamageType.Hunger);
+
         void RegisterWatchTools()
         {
             AddLong("watch_events",
                 "Wait until something happens, then return it: chat lines and/or events. Event types: 'damaged' and 'died' " +
                 "(bots and players; player events have player=true), 'threatened' (a creature started attacking or chasing " +
-                "a player or bot; reported once per creature), 'received' (a player gave a bot items). " +
+                "a player or bot; reported again only if it comes closer), 'received' (a player gave a bot items), and " +
+                "'plan_started' / 'plan_step' / 'plan_stopped' for plans (see plan_execute). Hunger damage is left out unless include_hunger. " +
                 "Subscribe narrowly with players / chat_contains for chat and about / event_types / health_below for events. " +
                 "Returns as soon as there is at least one match, or when the wait times out. Pass the returned cursors " +
                 "back as chat_after / events_after to keep watching without missing anything. " +
@@ -48,6 +54,7 @@ namespace AgentPC
                        P("health_below", "number", "Only 'damaged' events that left the victim below this fraction of max health (0-1). Bots report it too"),
                        P("event_types", "string", "Only these event types (comma-separated, e.g. damaged,died). Default: all"),
                        P("include_npc_messages", "boolean", "Include lines spoken by NPCs (default false)"),
+                       P("include_hunger", "boolean", "Include 'damaged' events from starving (default false)"),
                        P("chat_after", "integer", "Chat cursor to continue from. Default: now (only new messages)"),
                        P("events_after", "integer", "Event cursor to continue from. Default: now"),
                        P("timeout_seconds", "integer",
@@ -67,6 +74,7 @@ namespace AgentPC
             var words = ((string)a["chat_contains"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             double? healthBelow = (double?)a["health_below"];
             bool includeNpc = (bool?)a["include_npc_messages"] ?? false;
+            bool includeHunger = (bool?)a["include_hunger"] ?? false;
 
             int max = run.AsTask ? TaskMaxWaitSeconds : InlineMaxWait;
             int timeout = Math.Clamp((int?)a["timeout_seconds"] ?? (run.AsTask ? 1800 : InlineMaxWait), 0, max);
@@ -103,6 +111,7 @@ namespace AgentPC
                     (read, eventsAfter) = mod.Events.Read(eventsAfter, 200);
                     events = read.Where(ev => (about == null || about.Contains(ev.Npc)) &&
                                               (types == null || types.Contains(ev.Type)) &&
+                                              (includeHunger || !IsHungerDamage(ev)) &&
                                               (healthBelow == null || BelowHealth(ev, healthBelow.Value))).ToList();
                 }
 

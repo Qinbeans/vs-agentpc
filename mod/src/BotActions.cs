@@ -792,9 +792,12 @@ namespace AgentPC
 
             // Same formula as EntityAgent.OnInteract for players, which can't be called directly:
             // it casts the attacker to EntityPlayer and throws for a bot.
-            float damage = stack == null ? 0.5f : stack.Collectible.GetAttackPower(stack);
+            float basePower = stack == null ? 0.5f : stack.Collectible.GetAttackPower(stack);
+            float damage = basePower;
             int tier = stack?.Collectible.GetToolTier(slot) ?? 0;
-            damage *= bot.Stats.GetBlended("meleeWeaponsDamage");
+            float mult = bot.Stats.GetBlended("meleeWeaponsDamage");
+            if (target.Properties.Attributes?["isMechanical"].AsBool() == true) mult *= bot.Stats.GetBlended("mechanicalsDamage");
+            damage *= mult;
             bool crit = false;
             if (stack != null) damage = stack.Collectible.GetDamageToEntity(damage, target, stack, ref crit);
 
@@ -808,12 +811,14 @@ namespace AgentPC
                 DamageTier = tier,
                 KnockbackStrength = 1
             };
+            // The game calls this before every player hit: durability loss, plus whatever on-hit code
+            // the weapon (or a weapon mod) adds.
+            if (stack != null && !target.IsActivityRunning("invulnerable"))
+                stack.Collectible.OnAttackingWith(World, bot, target, slot);
             bool hit = target.ReceiveDamage(src, damage);
             if (hit)
             {
                 if (target is EntityAgent ta) bot.DidAttack(src, ta);
-                if (stack != null && stack.Collectible.DamagedBy?.Contains(EnumItemDamageSource.Attacking) == true)
-                    stack.Collectible.DamageItem(World, bot, slot);
                 World.PlaySoundAt(new AssetLocation("sounds/player/slap"), target);
             }
             SetSwing(bot, true);
@@ -827,7 +832,10 @@ namespace AgentPC
                 target = Perception.NameOf(target),
                 targetHealth = hp == null ? (float?)null : (float)Math.Round(hp.GetFloat("currenthealth"), 1),
                 targetAlive = target.Alive,
-                weapon = stack?.GetName() ?? "fists"
+                weapon = stack?.GetName() ?? "fists",
+                // What the item itself says it hits for. 0.5 on a weapon means it gets its damage some
+                // other way (e.g. a weapon mod with its own swing code), which bots can't use.
+                weaponAttackPower = Math.Round(basePower, 2)
             };
         }
     }

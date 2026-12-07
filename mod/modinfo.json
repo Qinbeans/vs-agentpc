@@ -4,7 +4,7 @@
   "name": "AgentPC",
   "authors": ["you"],
   "description": "Lets AI agents play as in-world characters through a built-in MCP server: spawn bots, walk them around with the game's pathfinder, chat through them, and read the chat log.",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "side": "Server",
   "requiredOnClient": false,
   "requiredOnServer": true,

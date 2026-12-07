@@ -57,7 +57,7 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `despawn_npc` | Remove a bot; anything it carries is dropped |
 | `connect_npc` / `disconnect_npc` | Claim or release control (`force` to take over) |
 | `logout_npc` / `login_npc` | Leave the world like a player logging off (keeps health, hunger, gear, items, position; can't be hurt or starve meanwhile) and come back as it was |
-| `move_to` | A* pathfinding to coordinates or a player; `follow=true` keeps following. Uses ladders/vines when the goal is on another level |
+| `move_to` | A* pathfinding to coordinates, a player or an entity (`target_id`); `follow=true` keeps following. Uses ladders/vines when the goal is on another level |
 | `stop`, `teleport`, `look_at` | Basic control; `stop` also cancels mining or eating |
 | `say` | Chat as the bot, globally or within a radius |
 | `play_animation` | Start or stop a shape animation |
@@ -67,8 +67,8 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `look` | First block/entity along the bot's view, like a crosshair |
 | `scan_blocks` | What's ahead (blocked, drop), notable blocks (containers, doors, ores, liquids) with bearing, block counts; `filter` to search |
 | `get_block` | One block: name, material, resistance, required tool tier, container/door state |
-| `read_events` | Cursor-based: `damaged` (with attacker and health left) and `died` for bots and players, `threatened` (a creature started attacking or chasing someone), `received` (gifts) |
-| `watch_events` | Waits until a matching chat line or event arrives, then returns it with cursors. Filters: `players`, `chat_contains` for chat; `about` (bots or players), `event_types`, `health_below` for events. Up to `WatchMaxSeconds` (default 90 s) as a plain call; up to an hour as an MCP task |
+| `read_events` | Cursor-based: `damaged` (with attacker and health left) and `died` for bots and players, `threatened` (a creature started attacking or chasing someone; repeated only when it comes closer), `received` (gifts), and `plan_started` / `plan_step` / `plan_stopped` |
+| `watch_events` | Waits until a matching chat line or event arrives, then returns it with cursors. Filters: `players`, `chat_contains` for chat; `about` (bots or players), `event_types`, `health_below` for events. Starvation damage is left out unless `include_hunger`. Up to `WatchMaxSeconds` (default 90 s) as a plain call; up to an hour as an MCP task |
 | **Items** | |
 | `get_inventory` | Hands, worn gear, backpack (20 slots) with durability, tier, attack power, food values |
 | `equip` | Move items between backpack, right/left hand and clothing |
@@ -82,7 +82,11 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `use_block` | Right-click a block with what the right hand holds (fuel a stove, flip a lever...), through the block's own code with a stand-in player. Mod blocks work if their code only needs the held item |
 | `board` / `leave_seat` | Sit in a boat or other seated vehicle (passenger seat unless `helm=true`), and get off again. Bots can use player-only seats; not tied-animal seats or an owned boat's helm |
 | `use_door` | Open/close doors, gates, trapdoors |
-| `attack` | One melee swing with the held weapon |
+| `attack` | One melee swing with the held weapon, with the player's damage formula. `weaponAttackPower` in the result is what the item itself reports (0.5 on a weapon means a mod computes its damage in its own swing code, which bots can't use) |
+| **Plans** | |
+| `plan_validate` | Check a plan without running it: format, tool names and arguments, `$references`, and that every loop can end |
+| `plan_execute` | Run a plan for a bot on the server at game speed and return its version at once. A plan is a list of tool calls plus `wait`, `wait_until`, `repeat` (`times`/`until`/`while`), `if`/`then`/`else`, `set`, `stop` and `mark` steps. Steps can use earlier results (`$hit.targetHealth`). `stop_when` (chat from named players, health below, target dead or out of range, any condition) is checked before every step and during waits; `max_seconds`/`max_steps` cap it. Progress comes as events. One plan per bot; a replacement must name the running version |
+| `plan_status` / `plan_update` / `plan_cancel` | Inspect the running (or last) plan with its step trace; change its vars or target without restarting; stop it (optionally only a given version) |
 
 ## Config (`ModConfig/agentpc.json`)
 
@@ -109,6 +113,8 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `AllowAttackPlayers` | `false` | Bots never hit players unless this is on |
 | `MaxMiningSeconds` | `30` | `break_block` refuses longer jobs (use a better tool) |
 | `AttackCooldownSeconds` | `0.8` | Per bot |
+| `AllowPlans` | `true` | Allow `plan_execute`. Plan steps go through the normal tools, so their own switches and guards still apply |
+| `PlanMaxSeconds`, `PlanMaxSteps` | `1800`, `20000` | Upper bounds for a plan's `max_seconds` / `max_steps` (defaults 300 / 5000) |
 | `UnbreakableBlocks` | `game:mantle`, `game:meteorite-*` | Wildcards allowed |
 | `TrustedClaimOwners` | `[]` | Player names/UIDs whose land claims bots may build in, break in and open containers in. Everyone else's claims are off-limits |
 

@@ -57,7 +57,7 @@ flowchart TD
 - `Entity.ServerPos` is obsolete in 1.22 ("Use Pos instead").
 - `BoolRef` is in `Vintagestory.API.Datastructures`; the API also declares its own `Func<>` delegates, so `System.Func` must be qualified.
 - `Entity.Attributes` is written by `ToBytes` only when `!forClient`: saved, never synced. Good for the backpack.
-- `EntityAgent.OnInteract` (the player melee path) does `(byEntity as EntityPlayer).Player`, which throws for a bot. `BotActions.Attack` repeats its formula instead: `GetAttackPower` (0.5 bare-handed), `meleeWeaponsDamage` stat, `GetDamageToEntity`, `ReceiveDamage`, `DidAttack`, `DamageItem`.
+- `EntityAgent.OnInteract` (the player melee path) does `(byEntity as EntityPlayer).Player`, which throws for a bot. `BotActions.Attack` repeats its formula instead: `GetAttackPower` (0.5 bare-handed), `meleeWeaponsDamage` stat, `GetDamageToEntity`, `ReceiveDamage`, `DidAttack`. Since v0.3.0 it also applies `mechanicalsDamage` against mechanical targets and calls `Collectible.OnAttackingWith` before the hit (durability loss and any modded on-hit code), as the player path does. Checked on a headless 1.22.7 server: a bot with an iron Blackguard shortsword hits for 5.25 (its attack power) and the blade loses 1 durability.
 - `CollectibleObject.tryEatStop` ends with `player.InventoryManager...` (null for bots). `BotActions.FinishEat` repeats the rest: spoilage multipliers, `ReceiveSaturation`, `EatenStack`, intoxication, heal/poison via `ReceiveDamage`.
 - Non-player health regen ignores hunger (`EntityBehaviorHealth.ApplyRegenAndHunger`), so without `BotHunger` food would only matter for the few foods with a `health` value.
 - Mining: `OnBlockBreaking` makes no progress when `RequiredMiningTier > 0` and the tool tier is lower, or the tool has no speed for the material. Time = `GetResistance` / (`MiningSpeed[material]` × `ToolMiningSpeedModifier`, or 1). `OnBlockBrokenWith` and `DamageItem` are bot-safe.
@@ -68,12 +68,27 @@ flowchart TD
 
 ## Not yet verified in game
 
-- v0.2.4: seat poses. The `playerbot` entity type lists only some of the player's animations, so the boat seat's `StartAnimation("sitboatidle")` did nothing and seated bots looked like they were standing (seen in game). `AgentPCModSystem.AssetsFinalize` copies the player's untriggered animations the bot lacks. Assumed, not yet seen: clients get these from the server's entity types; if not, they still play from the shape's CRC with default blending.
+- v0.2.4: seat poses (the server logs "gave game:playerbot 190 player animations"; still not seen in a client). The `playerbot` entity type lists only some of the player's animations, so the boat seat's `StartAnimation("sitboatidle")` did nothing and seated bots looked like they were standing (seen in game). `AgentPCModSystem.AssetsFinalize` copies the player's untriggered animations the bot lacks. Assumed, not yet seen: clients get these from the server's entity types; if not, they still play from the shape's CRC with default blending.
 - v0.2.3: bots in boat seats. `EntityRideableSeat.CanMount` (and so `EntityAgent.TryMount`) accepts only `EntityPlayer`, so `BotActions.Mount` repeats `TryMount` after the check, calling the protected `doMount` by reflection. Tied-animal seats and an owned boat's helm stay off limits. On chunk reload `EntityAgent.Initialize` re-runs `TryMount`, so a seated bot is dropped from the seat then.
 - v0.2.3: `use_block` and `get_block` status/actions call player-facing block code (`OnBlockInteractStart/Step/Stop`, `GetPlacedBlockInfo`, `GetPlacedBlockInteractionHelp`) with `BotPlayer`, a stand-in `IServerPlayer`. Its hotbar slots are the bot's hands, its game mode is Survival and its `Entity` is null. `IPlayer` has an internal abstract member (`IsInInteractionRangeOf(BlockPos, float)`), so the csproj publicizes just that member with Krafs.Publicizer 2.3.2 (build-time only). Verified that the runtime loads `BotPlayer` against the unmodified API. Re-check after game updates.
+- v0.3.0: threat events. A creature is reported again only when it comes at least 4 blocks closer than at its last report, or after it left the target alone for 60 s. (Before, one that flipped between chasing and idle was reported every time.)
 - v0.2.3: `PlayerWatch` hooks each player's `EntityBehaviorHealth.onDamaged` (on `PlayerNowPlaying` and `PlayerRespawn`) and `PlayerDeath`, and every 500 ms scans 24 blocks around players and bots for creatures whose AI is attacking or chasing them (`threatened`, once per creature and target).
 - `ChatLog.OnPlayerChat` strips VTML and a `Name:` prefix: an assumption about how the message is formatted when the event fires.
 - Everything from v0.2: ladder climbing feel and `ClimbSpeed`, exiting at the top, entering from the top going down; swing/eat animations on a bot (driven through `ServerControls.LeftMouseDown` and `AnimManager`); placement fallback for orientable blocks (`side`/`horizontalorientation` variant facing the bot); gift right-click not clashing with vanilla's creative sneak-click that clears a playerbot's inventory; hunger on a bot.
+
+## Plans (v0.3.0)
+
+`plan_execute` runs a bot's step list on a thread-pool task (`McpTools.Plans.cs`). Each tool step calls the tool's normal handler with the starting session, so authorization, reach, claims, cooldowns and config switches all apply as if the agent had called it; conditions and stop checks run on the main thread through `OnMain`. Guarantees:
+
+- One plan per bot. Replacing needs the running version (`replace_version`), so two agents (or one agent's stale loop) can't silently overwrite each other's plans.
+- A plan always ends: every `repeat` needs `times`, `until` or `while`; `max_seconds` and `max_steps` are capped by config; a loop with no tool call or wait is paced at 20 checks a second.
+- It stops by itself when the bot dies, despawns, unloads, or the session loses control (session expiry, `disconnect_npc`, another agent's `connect_npc force`), and at server shutdown.
+- Plans can't call plan tools, `watch_events`, or tools that create, remove or hand over bots.
+- `plan_stopped` carries the reason (`completed`, `stopped`, `chat`, `health`, `target_dead`, `target_lost`, `condition`, `step_failed`, `time_limit`, `step_limit`, `cancelled`, `replaced by vN`, `lost_control`, `bot_dead`, `bot_gone`, `bot_unloaded`, `server_stopping`, `error`) and the last 40 steps.
+
+Tested on a headless 1.22.7 server (bots only): a fight loop (approach, attack with retry on cooldown, until the target is low) swings about once a second; chat stop, replace by version, `plan_update`, cancel, time limit, failed steps and lost control each end the plan with the right reason. Not yet tested with players or with modded weapons, and not moving: a server with no players doesn't simulate entities, so `move_to` (and so the chase part of a fight plan, `move_to(target_id)`) needs an in-game test.
+
+Not done: notifying clients when the tool list changes (`notifications/tools/list_changed`). The server answers plain POSTs and has no stream to push it on; clients pick up new tools when they reconnect.
 
 ## Roadmap
 

@@ -17,8 +17,12 @@ namespace AgentPC
 
         readonly AgentPCModSystem mod;
         readonly Dictionary<string, (EntityBehaviorHealth health, OnDamagedDelegate hook)> hooks = new();
-        // (attacker id, target id) pairs already reported; dropped when the attacker lets go.
-        HashSet<(long, long)> engaged = new();
+        // (attacker id, target id) -> distance and time of the last report. A creature that keeps
+        // circling flips between chasing and not; it's reported again only when it comes at least
+        // ReportCloser blocks closer, or after it has left the target alone for ForgetMs.
+        readonly Dictionary<(long, long), (double dist, long lastSeenMs)> reported = new();
+        const double ReportCloser = 4;
+        const long ForgetMs = 60_000;
 
         public PlayerWatch(AgentPCModSystem mod) { this.mod = mod; }
 
@@ -88,7 +92,7 @@ namespace AgentPC
             foreach (var n in mod.Npcs.All)
                 if (mod.Npcs.EntityOf(n) is { Alive: true } e) targets.Add((n.Name, e, false));
 
-            var now = new HashSet<(long, long)>();
+            long nowMs = Api.World.ElapsedMilliseconds;
             foreach (var (name, target, isPlayer) in targets)
             {
                 var near = Api.World.GetEntitiesAround(target.Pos.XYZ, (float)ThreatRadius, (float)ThreatRadius,
@@ -99,8 +103,13 @@ namespace AgentPC
                     if (threat == null || !threat.targetingMe) continue;
                     if (!threat.activity.StartsWith("attacking") && !threat.activity.StartsWith("chasing")) continue;
                     var key = (e.EntityId, target.EntityId);
-                    now.Add(key);
-                    if (engaged.Contains(key)) continue;
+                    double dist = e.Pos.DistanceTo(target.Pos);
+                    if (reported.TryGetValue(key, out var last) && nowMs - last.lastSeenMs < ForgetMs && dist > last.dist - ReportCloser)
+                    {
+                        reported[key] = (last.dist, nowMs);
+                        continue;
+                    }
+                    reported[key] = (dist, nowMs);
                     mod.Events.Add(name, "threatened", new
                     {
                         player = isPlayer,
@@ -109,7 +118,8 @@ namespace AgentPC
                     });
                 }
             }
-            engaged = now;
+            foreach (var key in reported.Where(kv => nowMs - kv.Value.lastSeenMs >= ForgetMs).Select(kv => kv.Key).ToList())
+                reported.Remove(key);
         }
     }
 }
