@@ -66,7 +66,7 @@ namespace AgentPC
 
     public class AgentPCModSystem : ModSystem
     {
-        public const string Version = "0.2.3";
+        public const string Version = "0.2.4";
         public const string ConfigFile = "agentpc.json";
 
         public ICoreServerAPI Api { get; private set; }
@@ -116,6 +116,32 @@ namespace AgentPC
         }
 
         public override void Dispose() => server?.Stop();
+
+        /// The playerbot shares the player's shape but its entity type lists only a few of the
+        /// player's animations, so poses the game starts by name (sitboatidle in a boat, riding
+        /// poses on mounts) do nothing. Copy the player's untriggered animations it lacks.
+        public override void AssetsFinalize(ICoreAPI api)
+        {
+            var player = api.World.GetEntityType(new AssetLocation("game:player"))?.Client;
+            var cfg = api.LoadModConfig<AgentPCConfig>(ConfigFile) ?? new AgentPCConfig();
+            var bot = api.World.GetEntityType(new AssetLocation(cfg.NpcEntityCode))?.Client;
+            if (player?.Animations == null || bot == null) return;
+
+            var anims = new System.Collections.Generic.List<AnimationMetaData>(bot.Animations ?? Array.Empty<AnimationMetaData>());
+            int added = 0;
+            foreach (var a in player.Animations)
+            {
+                if (a?.Code == null || a.TriggeredBy != null || bot.AnimationsByMetaCode.ContainsKey(a.Code)) continue;
+                var copy = a.Clone();
+                copy.ClientSide = false; // the server starts these for bots; no client code does
+                anims.Add(copy);
+                bot.AnimationsByMetaCode[copy.Code] = copy;
+                bot.AnimationsByCrc32[copy.CodeCrc32] = copy;
+                added++;
+            }
+            bot.Animations = anims.ToArray();
+            api.Logger.Notification($"[AgentPC] gave {cfg.NpcEntityCode} {added} player animations (seat and riding poses)");
+        }
 
         /// Game state may only be touched on the main thread. HTTP requests arrive on
         /// thread-pool threads, so every tool marshals its work through here.
