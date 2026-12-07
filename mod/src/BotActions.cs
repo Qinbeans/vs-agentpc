@@ -327,13 +327,49 @@ namespace AgentPC
                         ?? throw new ToolException($"{Perception.NameOf(vehicle)} has no seats");
             if (vehicle.Pos.DistanceTo(bot.Pos) > Cfg.Reach + 2)
                 throw new ToolException($"Too far from {Perception.NameOf(vehicle)} ({vehicle.Pos.DistanceTo(bot.Pos):0.0} blocks); move_to it first");
-            var free = seats.Where(st => st != null && st.Passenger == null && st.CanMount(bot))
+            var free = seats.Where(st => st != null && st.Passenger == null && BotMayUse(st, bot))
                             .OrderBy(st => st.CanControl ? 1 : 0).ToList();
             var seat = free.FirstOrDefault(st => allowHelm || !st.CanControl)
                        ?? throw new ToolException(free.Count > 0 ? "Only the helm is free; pass helm=true to take it"
                                                                   : $"No free seat on {Perception.NameOf(vehicle)}");
-            if (!bot.TryMount(seat)) throw new ToolException("The game refused the seat");
+            if (!Mount(bot, seat)) throw new ToolException("The game refused the seat");
             return new { boarded = Perception.NameOf(vehicle), seat = seat.SeatId, helm = seat.CanControl };
+        }
+
+        static readonly System.Reflection.MethodInfo DoMount =
+            typeof(EntityAgent).GetMethod("doMount", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        /// Boat and rideable seats (EntityRideableSeat.CanMount) accept only EntityPlayer. A bot may still
+        /// sit in them, except seats meant for tied animals and the helm of a boat someone owns.
+        static bool BotMayUse(IMountableSeat seat, EntityAgent bot)
+        {
+            if (seat.CanMount(bot)) return true;
+            if (seat is not EntityRideableSeat rs) return false;
+            if (rs.Config?.Attributes?["ropeTieablesOnly"].AsBool() == true) return false;
+            if (seat.CanControl && seat.Entity?.GetBehavior<EntityBehaviorOwnable>() != null) return false;
+            return true;
+        }
+
+        /// EntityAgent.TryMount without its CanMount check (the rest is copied from 1.22.7).
+        static bool Mount(EntityAgent bot, IMountableSeat seat)
+        {
+            if (seat.CanMount(bot)) return bot.TryMount(seat);
+            if (DoMount == null) return false;
+            if (bot.MountedOn != null && !bot.TryUnmount()) return false;
+            seat.Controls.FromInt(bot.Controls.ToInt());
+            DoMount.Invoke(bot, new object[] { seat });
+            var tree = new Vintagestory.API.Datastructures.TreeAttribute();
+            seat.MountableToTreeAttributes(tree);
+            bot.WatchedAttributes["mountedOn"] = tree;
+            var vehicle = bot.MountedOn?.MountSupplier?.OnEntity;
+            var seatable = vehicle?.GetBehavior("seatable");
+            if (seatable != null)
+            {
+                seatable.ToBytes(forClient: true);
+                vehicle.WatchedAttributes.MarkPathDirty("seatdata");
+            }
+            bot.WatchedAttributes.MarkPathDirty("mountedOn");
+            return bot.MountedOn == seat;
         }
 
         public object LeaveSeat(EntityAgent bot)
@@ -447,6 +483,75 @@ namespace AgentPC
         }
 
         // ================= doors & containers =================
+
+        /// Right-clicks a block with whatever the bot holds in its right hand, through the block's
+        /// own interaction code and a stand-in player (BotPlayer). hold > 0 keeps "holding the mouse"
+        /// for that many seconds, for blocks that act over time.
+        public object UseBlock(EntityAgent bot, string botName, BlockPos pos, double hold)
+        {
+            Require(Cfg.AllowUseBlock, "Using blocks");
+            var ba = World.BlockAccessor;
+            var block = ba.GetBlock(pos);
+            if (block == null || block.Id == 0) throw new ToolException("There's no block there (air)");
+            RequireReach(bot, pos);
+            RequireClaimAccess(pos, useOnly: true);
+
+            // Click the face that looks toward the bot.
+            var center = pos.ToVec3d().Add(0.5, 0.5, 0.5);
+            var d = Perception.EyePos(bot).Sub(center);
+            BlockFacing face = Math.Abs(d.Y) >= Math.Abs(d.X) && Math.Abs(d.Y) >= Math.Abs(d.Z) ? (d.Y > 0 ? BlockFacing.UP : BlockFacing.DOWN)
+                             : Math.Abs(d.X) >= Math.Abs(d.Z) ? (d.X > 0 ? BlockFacing.EAST : BlockFacing.WEST)
+                             : (d.Z > 0 ? BlockFacing.SOUTH : BlockFacing.NORTH);
+            var n = face.Normali;
+            var sel = new BlockSelection
+            {
+                Position = pos.Copy(), Face = face,
+                HitPosition = new Vec3d(0.5 + n.X * 0.5, 0.5 + n.Y * 0.5, 0.5 + n.Z * 0.5)
+            };
+            NpcManager.FaceTowards(bot, center);
+
+            var hand = bot.RightHandItemSlot;
+            string heldBefore = ItemInfo.Short(hand?.Itemstack);
+            int qtyBefore = hand?.StackSize ?? 0;
+            string blockBefore = block.Code?.ToShortString();
+            string blockName = block.GetPlacedBlockName(World, pos);
+
+            var player = BotPlayer.For(bot, botName);
+            bool used;
+            float held = 0;
+            try
+            {
+                used = block.OnBlockInteractStart(World, player, sel);
+                if (used && hold > 0)
+                {
+                    while (held < hold)
+                    {
+                        held += 0.1f;
+                        if (!block.OnBlockInteractStep(held, World, player, sel)) break;
+                    }
+                    block.OnBlockInteractStop(held, World, player, sel);
+                }
+            }
+            catch (Exception e)
+            {
+                throw new ToolException($"{blockName} can't be used by a bot: its code needs a real player " +
+                                        $"({e.GetType().Name}: {e.Message})");
+            }
+
+            hand?.MarkDirty();
+            SyncGear(bot);
+            string blockAfter = ba.GetBlock(pos).Code?.ToShortString();
+            return new
+            {
+                block = blockName,
+                used,
+                heldBefore,
+                heldAfter = ItemInfo.Short(hand?.Itemstack),
+                handChanged = heldBefore != ItemInfo.Short(hand?.Itemstack) || qtyBefore != (hand?.StackSize ?? 0),
+                blockChanged = blockBefore != blockAfter ? blockAfter : null,
+                note = used ? null : "The block didn't react. It may need a different item in the right hand, an empty hand, or a real player."
+            };
+        }
 
         public object UseDoor(EntityAgent bot, BlockPos pos, bool? open)
         {

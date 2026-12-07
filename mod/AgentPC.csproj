@@ -35,4 +35,15 @@
     </Reference>
   </ItemGroup>
 
+  <!--
+    IPlayer has one internal abstract member (IsInInteractionRangeOf(BlockPos, float)), so no mod
+    could implement IPlayer. Publicizing just that member lets BotPlayer (a stand-in player for bots,
+    used by use_block) compile; the IgnoresAccessChecksTo attribute it generates lets the runtime load it.
+    Build-time only: nothing from this package ships in the mod zip. Re-check after game updates.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Krafs.Publicizer" Version="2.3.2" PrivateAssets="all" />
+    <Publicize Include="VintagestoryAPI:Vintagestory.API.Common.IPlayer.IsInInteractionRangeOf" />
+  </ItemGroup>
+
 </Project>

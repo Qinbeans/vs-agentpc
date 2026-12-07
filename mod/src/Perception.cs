@@ -156,9 +156,48 @@ namespace AgentPC
                 requiredTier = block.GetRequiredMiningTier(world, pos),
                 container,
                 door = door == null ? null : new { opened = door.Opened },
+                status = StatusText(world, block, pos, self),
+                actions = Actions(world, block, pos, self),
                 distance = self == null ? (double?)null : Math.Round(EyePos(self).DistanceTo(center), 1),
                 bearing = self == null ? null : Bearing(RelativeAngle(self, center))
             };
+        }
+
+        static IPlayer Viewer(Entity self) => self is EntityAgent a ? BotPlayer.For(a, NameOf(a)) : null;
+
+        /// The text a player sees when looking at the block (fuel, temperature, progress, contents...),
+        /// from the block's and its block entity's own GetBlockInfo. Works for mod blocks too.
+        public static string[] StatusText(IWorldAccessor world, Block block, BlockPos pos, Entity self)
+        {
+            try
+            {
+                string text = block.GetPlacedBlockInfo(world, pos, Viewer(self));
+                if (string.IsNullOrWhiteSpace(text)) return null;
+                text = System.Text.RegularExpressions.Regex.Replace(text, "<[^>]+>", "");
+                var lines = text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(30).ToArray();
+                return lines.Length == 0 ? null : lines;
+            }
+            catch { return null; } // some blocks only build this text for a real player
+        }
+
+        /// What right-clicking does and with which items, when the block lists it on the server
+        /// (many blocks only build this list client-side, so it is often missing).
+        public static object[] Actions(IWorldAccessor world, Block block, BlockPos pos, Entity self)
+        {
+            try
+            {
+                var sel = new BlockSelection { Position = pos.Copy(), Face = BlockFacing.UP, HitPosition = new Vec3d(0.5, 1, 0.5) };
+                var help = block.GetPlacedBlockInteractionHelp(world, sel, Viewer(self));
+                if (help == null || help.Length == 0) return null;
+                return help.Where(h => h != null).Select(h => (object)new
+                {
+                    action = Vintagestory.API.Config.Lang.Get(h.ActionLangCode),
+                    button = h.MouseButton.ToString(),
+                    sneak = h.HotKeyCode == "shift" || h.HotKeyCode == "sneak" ? true : (bool?)null,
+                    items = h.Itemstacks?.Take(8).Select(i => i.Collectible?.Code?.ToShortString()).Distinct().ToArray()
+                }).Take(12).ToArray();
+            }
+            catch { return null; }
         }
 
         /// Casts a ray from the bot's eyes along its view (or toward `target`), like a player's crosshair.

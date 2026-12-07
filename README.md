@@ -67,8 +67,8 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `look` | First block/entity along the bot's view, like a crosshair |
 | `scan_blocks` | What's ahead (blocked, drop), notable blocks (containers, doors, ores, liquids) with bearing, block counts; `filter` to search |
 | `get_block` | One block: name, material, resistance, required tool tier, container/door state |
-| `read_events` | Cursor-based: `damaged` (with attacker), `died`, `received` (gifts) |
-| `watch_events` | Waits until chat (optionally only from given players) or a bot event arrives, then returns it with cursors. Up to 50 s as a plain call; up to an hour as an MCP task |
+| `read_events` | Cursor-based: `damaged` (with attacker and health left) and `died` for bots and players, `threatened` (a creature started attacking or chasing someone), `received` (gifts) |
+| `watch_events` | Waits until a matching chat line or event arrives, then returns it with cursors. Filters: `players`, `chat_contains` for chat; `about` (bots or players), `event_types`, `health_below` for events. Up to 50 s as a plain call; up to an hour as an MCP task |
 | **Items** | |
 | `get_inventory` | Hands, worn gear, backpack (20 slots) with durability, tier, attack power, food values |
 | `equip` | Move items between backpack, right/left hand and clothing |
@@ -79,7 +79,8 @@ Flatpak data folder (logs, ModConfig, Mods): `~/.var/app/at.vintagestory.Vintage
 | `break_block` | Mine with the held tool; takes the time a player would, refuses if the tool tier is too low |
 | `place_block` | Place a block from the inventory; orientable blocks face the bot |
 | `plant` | Plant seeds on farmland (vanilla or modded soils), like a right-click |
-| `board` / `leave_seat` | Sit in a boat or other seated vehicle (passenger seat unless `helm=true`), and get off again |
+| `use_block` | Right-click a block with what the right hand holds (fuel a stove, flip a lever...), through the block's own code with a stand-in player. Mod blocks work if their code only needs the held item |
+| `board` / `leave_seat` | Sit in a boat or other seated vehicle (passenger seat unless `helm=true`), and get off again. Bots can use player-only seats; not tied-animal seats or an owned boat's helm |
 | `use_door` | Open/close doors, gates, trapdoors |
 | `attack` | One melee swing with the held weapon |
 

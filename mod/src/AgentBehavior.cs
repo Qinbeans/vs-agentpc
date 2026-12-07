@@ -69,7 +69,9 @@ namespace AgentPC
                 source = src.Source.ToString(),
                 by = by == null ? null : Perception.Describe(by, entity),
                 projectile = src.SourceEntity != null && src.SourceEntity != by ? src.SourceEntity.Code?.ToShortString() : null,
-                healthAfter = Math.Round(Math.Max(0, (entity.GetBehavior<EntityBehaviorHealth>()?.Health ?? 0) - damage), 2)
+                healthAfter = Math.Round(Math.Max(0, (entity.GetBehavior<EntityBehaviorHealth>()?.Health ?? 0) - damage), 2),
+                healthFraction = entity.GetBehavior<EntityBehaviorHealth>() is { MaxHealth: > 0 } h
+                    ? Math.Round(Math.Max(0, h.Health - damage) / h.MaxHealth, 2) : (double?)null
             });
             return damage;
         }

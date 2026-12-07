@@ -68,6 +68,9 @@ flowchart TD
 
 ## Not yet verified in game
 
+- v0.2.3: bots in boat seats. `EntityRideableSeat.CanMount` (and so `EntityAgent.TryMount`) accepts only `EntityPlayer`, so `BotActions.Mount` repeats `TryMount` after the check, calling the protected `doMount` by reflection. Tied-animal seats and an owned boat's helm stay off limits. On chunk reload `EntityAgent.Initialize` re-runs `TryMount`, so a seated bot is dropped from the seat then.
+- v0.2.3: `use_block` and `get_block` status/actions call player-facing block code (`OnBlockInteractStart/Step/Stop`, `GetPlacedBlockInfo`, `GetPlacedBlockInteractionHelp`) with `BotPlayer`, a stand-in `IServerPlayer`. Its hotbar slots are the bot's hands, its game mode is Survival and its `Entity` is null. `IPlayer` has an internal abstract member (`IsInInteractionRangeOf(BlockPos, float)`), so the csproj publicizes just that member with Krafs.Publicizer 2.3.2 (build-time only). Verified that the runtime loads `BotPlayer` against the unmodified API. Re-check after game updates.
+- v0.2.3: `PlayerWatch` hooks each player's `EntityBehaviorHealth.onDamaged` (on `PlayerNowPlaying` and `PlayerRespawn`) and `PlayerDeath`, and every 500 ms scans 24 blocks around players and bots for creatures whose AI is attacking or chasing them (`threatened`, once per creature and target).
 - `ChatLog.OnPlayerChat` strips VTML and a `Name:` prefix: an assumption about how the message is formatted when the event fires.
 - Everything from v0.2: ladder climbing feel and `ClimbSpeed`, exiting at the top, entering from the top going down; swing/eat animations on a bot (driven through `ServerControls.LeftMouseDown` and `AnimManager`); placement fallback for orientable blocks (`side`/`horizontalorientation` variant facing the bot); gift right-click not clashing with vanilla's creative sneak-click that clears a playerbot's inventory; hunger on a bot.
 

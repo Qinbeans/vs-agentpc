@@ -18,10 +18,21 @@ namespace AgentPC
             return list.Length == 0 ? null : new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
         }
 
+        /// For health_below: a damaged event whose healthFraction is under the threshold.
+        static bool BelowHealth(BotEvent ev, double threshold)
+        {
+            if (ev.Type != "damaged" || ev.Data == null) return false;
+            var f = Newtonsoft.Json.Linq.JObject.FromObject(ev.Data)["healthFraction"];
+            return f != null && f.Type != Newtonsoft.Json.Linq.JTokenType.Null && (double)f < threshold;
+        }
+
         void RegisterWatchTools()
         {
             AddLong("watch_events",
-                "Wait until something happens, then return it: chat lines and/or bot events (damaged, died, received...). " +
+                "Wait until something happens, then return it: chat lines and/or events. Event types: 'damaged' and 'died' " +
+                "(bots and players; player events have player=true), 'threatened' (a creature started attacking or chasing " +
+                "a player or bot; reported once per creature), 'received' (a player gave a bot items). " +
+                "Subscribe narrowly with players / chat_contains for chat and about / event_types / health_below for events. " +
                 "Returns as soon as there is at least one match, or when the wait times out. Pass the returned cursors " +
                 "back as chat_after / events_after to keep watching without missing anything. " +
                 $"As a plain call it waits up to {InlineMaxWaitSeconds}s; run as an MCP task it can wait up to an hour " +
@@ -29,7 +40,10 @@ namespace AgentPC
                 Schema(P("players", "string", "Only chat from these players (comma-separated names). Default: anyone"),
                        P("chat", "boolean", "Watch chat (default true)"),
                        P("events", "boolean", "Watch bot events (default true)"),
-                       P("npc", "string", "Only events for this NPC"),
+                       P("chat_contains", "string", "Only chat containing one of these words (comma-separated, case-insensitive)"),
+                       P("about", "string", "Only events about these bots or players (comma-separated names). Default: everyone"),
+                       P("npc", "string", "Same as about, for one NPC (kept for compatibility)"),
+                       P("health_below", "number", "Only 'damaged' events that left the victim below this fraction of max health (0-1). Bots report it too"),
                        P("event_types", "string", "Only these event types (comma-separated, e.g. damaged,died). Default: all"),
                        P("include_npc_messages", "boolean", "Include lines spoken by NPCs (default false)"),
                        P("chat_after", "integer", "Chat cursor to continue from. Default: now (only new messages)"),
@@ -47,7 +61,9 @@ namespace AgentPC
 
             var players = NameSet(a, "players");
             var types = NameSet(a, "event_types");
-            string npc = (string)a["npc"];
+            var about = NameSet(a, "about") ?? NameSet(a, "npc");
+            var words = ((string)a["chat_contains"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            double? healthBelow = (double?)a["health_below"];
             bool includeNpc = (bool?)a["include_npc_messages"] ?? false;
 
             int max = run.AsTask ? TaskMaxWaitSeconds : InlineMaxWaitSeconds;
@@ -59,10 +75,11 @@ namespace AgentPC
 
             var what = new List<string>();
             if (watchChat) what.Add(players == null ? "chat" : "chat from " + string.Join(", ", players));
-            if (watchEvents) what.Add((npc ?? "bot") + " events");
+            if (watchEvents) what.Add(about == null ? "events" : "events about " + string.Join(", ", about));
             run.Status("Waiting for " + string.Join(" and ", what));
 
-            Func2 chatFilter = e => (includeNpc || !e.FromNpc) && (players == null || players.Contains(e.Sender));
+            Func2 chatFilter = e => (includeNpc || !e.FromNpc) && (players == null || players.Contains(e.Sender)) &&
+                                    (words.Length == 0 || words.Any(w => e.Text.Contains(w, StringComparison.OrdinalIgnoreCase)));
 
             while (true)
             {
@@ -81,11 +98,15 @@ namespace AgentPC
                 if (watchEvents)
                 {
                     List<BotEvent> read;
-                    (read, eventsAfter) = mod.Events.Read(eventsAfter, 50, npc);
-                    events = read.Where(ev => types == null || types.Contains(ev.Type)).ToList();
+                    (read, eventsAfter) = mod.Events.Read(eventsAfter, 200);
+                    events = read.Where(ev => (about == null || about.Contains(ev.Npc)) &&
+                                              (types == null || types.Contains(ev.Type)) &&
+                                              (healthBelow == null || BelowHealth(ev, healthBelow.Value))).ToList();
                 }
 
+                bool moreEvents = watchEvents && eventsAfter < mod.Events.Latest && events.Count == 0 && messages.Count == 0;
                 var left = deadline - DateTime.UtcNow;
+                if (moreEvents && left > TimeSpan.Zero) continue; // a full page didn't match; read on
                 if (messages.Count > 0 || events.Count > 0 || left <= TimeSpan.Zero)
                 {
                     return new

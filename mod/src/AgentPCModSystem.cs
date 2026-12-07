@@ -47,6 +47,8 @@ namespace AgentPC
         public bool AllowBlockBreaking = true;
         public bool AllowBlockPlacing = true;
         public bool AllowDoors = true;
+        /// use_block: right-click any block with what the bot holds (stoves, querns, levers...).
+        public bool AllowUseBlock = true;
         public bool AllowContainerAccess = true;
         public bool AllowAttack = true;
         /// Bots never hit players unless this is on.
@@ -64,7 +66,7 @@ namespace AgentPC
 
     public class AgentPCModSystem : ModSystem
     {
-        public const string Version = "0.2.2";
+        public const string Version = "0.2.3";
         public const string ConfigFile = "agentpc.json";
 
         public ICoreServerAPI Api { get; private set; }
@@ -94,6 +96,7 @@ namespace AgentPC
             Npcs = new NpcManager(this);
 
             api.Event.PlayerChat += Chat.OnPlayerChat;
+            new PlayerWatch(this).Register();
             api.Event.OnEntityLoaded += Npcs.OnEntityLoaded;
             api.Event.OnPlayerInteractEntity += Npcs.OnPlayerInteractEntity;
             api.Event.RegisterGameTickListener(Npcs.OnTick, 250);

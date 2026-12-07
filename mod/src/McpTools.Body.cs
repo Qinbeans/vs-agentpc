@@ -45,13 +45,17 @@ namespace AgentPC
                 }));
 
             Add("get_block", "Details of one block: code, name, material, mining resistance and required tool tier, " +
-                             "container/door state, and distance from the bot.",
+                             "container/door state, distance from the bot, 'status' (the text a player sees when looking at it: " +
+                             "fuel, temperature, progress...) and, when the block lists them server-side, 'actions' (what right-click " +
+                             "does and with which items). Use it before and after use_block to see what changed.",
                 Schema(nameArg, bx[0], bx[1], bx[2]),
                 (s, a) => mod.OnMain<object>(() =>
                     Perception.BlockInfo(Api.World, BP(a), Npcs.EntityOf(Npcs.Find(Str(a, "name"))))));
 
-            Add("read_events", "Things that happened to bots, after a cursor: 'damaged' (amount, type, and WHO hit it, with " +
-                               "bearing and distance), 'died', 'received' (a player gave it items). Start with after=0, then pass back cursor.",
+            Add("read_events", "Things that happened to bots and players, after a cursor: 'damaged' (amount, type, WHO hit it " +
+                               "with bearing and distance, healthFraction), 'died', 'threatened' (a creature started attacking or chasing), " +
+                               "'received' (a player gave a bot items). Player events have player=true and the player's name as npc. " +
+                               "Start with after=0, then pass back cursor.",
                 Schema(P("after", "integer", "Return events with seq greater than this"),
                        P("name", "string", "Only this NPC"), P("limit", "integer", "Max events (default 50)")),
                 (s, a) =>
@@ -142,6 +146,13 @@ namespace AgentPC
             Add("use_door", "Open or close a door, gate or trapdoor within reach.",
                 Schema(nameArg, bx[0], bx[1], bx[2], P("open", "boolean", "true = open, false = close, omit = toggle")),
                 Control((n, a) => act.UseDoor(Loaded(n), BP(a), (bool?)a["open"])));
+
+            Add("use_block", "Right-click a block within reach with what the bot holds in its right hand, like a player would: " +
+                             "add fuel to a stove or firepit, flip a lever, use a quern... Equip the item first (or empty the hand). " +
+                             "Works for blocks whose code only needs the held item; some need a real player and say so.",
+                Schema(nameArg, bx[0], bx[1], bx[2],
+                       P("hold_seconds", "number", "Keep holding right-click this long, for blocks that act over time (default 0, max 10)")),
+                Control((n, a) => act.UseBlock(Loaded(n), n.Name, BP(a), Math.Clamp((double?)a["hold_seconds"] ?? 0, 0, 10))));
 
             Add("container_list", "List the contents of a chest, crate, barrel or other container within reach.",
                 Schema(nameArg, bx[0], bx[1], bx[2]), Control((n, a) => act.ContainerList(Loaded(n), BP(a))));
